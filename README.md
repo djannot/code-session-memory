@@ -147,16 +147,22 @@ since installing—run:
 ```bash
 npx code-session-memory bulk-import --dry-run
 npx code-session-memory bulk-import
+npx code-session-memory bulk-import --source codex --source antigravity --dry-run
+npx code-session-memory bulk-import --source codex --source antigravity --yes
 ```
 
-The dry run lists discovered transcripts and message counts without changing
-the database or generating embeddings. Import asks for confirmation because
+The dry run lists discovered sessions and message counts without changing the
+database or generating embeddings. Import asks for confirmation because
 embedding messages may incur OpenAI API usage; use `--yes` to skip the prompt.
-By default, the command scans all supported local tools: OpenCode, Claude Code,
-Cursor, VS Code, Codex, Gemini CLI and Antigravity. Restrict it with repeatable
-`--source <tool>` options (for example, `--source codex --source antigravity`).
-New sessions are imported into the shared database, while sessions already
-indexed are skipped.
+By default, the command scans all supported local tools. Restrict it with
+repeatable `--source <tool>` options, or use `--source all` explicitly.
+
+Supported source selectors are `opencode`, `claude-code`, `cursor`, `vscode`,
+`codex`, `gemini-cli` and `antigravity`. OpenCode and Cursor sessions are read
+from their local databases; the other sources are discovered from their local
+transcript files. The command uses the same parsers as automatic indexing,
+imports into the shared memory database, and skips sessions already indexed.
+Import failures are reported in the summary and produce a non-zero exit status.
 
 ### Verify installation
 
