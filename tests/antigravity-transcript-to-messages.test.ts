@@ -20,9 +20,14 @@ import {
   deriveAntigravitySessionTitle,
   extractUserRequest,
 } from "../src/antigravity-transcript-to-messages";
-import { discoverAntigravityTranscript } from "../src/transcript-discovery";
+import {
+  discoverAllAntigravityTranscripts,
+  discoverAntigravityTranscript,
+} from "../src/transcript-discovery";
 import { indexNewMessagesWithOptions as indexNewMessages } from "../src/indexer";
 import { openDatabase, getSessionMeta, getSessionChunksOrdered } from "../src/database";
+import { SqliteDatabaseProvider } from "../src/providers/sqlite-provider";
+import { bulkImportAntigravity } from "../src/bulk-import";
 import type { SessionInfo, FullMessage } from "../src/types";
 
 const FIXTURE_PATH = path.join(__dirname, "fixtures", "antigravity-transcript.jsonl");
@@ -215,6 +220,36 @@ describe("discoverAntigravityTranscript", () => {
       else process.env.GEMINI_CONFIG_DIR = previous;
     }
   });
+
+  it("lists transcripts from all Antigravity surfaces in stable order", () => {
+    const geminiDir = makeTempDir("antigravity-bulk-home");
+    const ids = ["conv-cli", "conv-app", "conv-ide"];
+    const surfaces = ["antigravity-cli", "antigravity", "antigravity-ide"];
+
+    for (let i = 0; i < surfaces.length; i++) {
+      const transcript = path.join(
+        geminiDir,
+        surfaces[i],
+        "brain",
+        ids[i],
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
+      mkdirSync(path.dirname(transcript), { recursive: true });
+      writeFileSync(transcript, "", "utf8");
+    }
+
+    const previous = process.env.GEMINI_CONFIG_DIR;
+    process.env.GEMINI_CONFIG_DIR = geminiDir;
+    try {
+      expect(discoverAllAntigravityTranscripts().map((entry) => entry.conversationId))
+        .toEqual(["conv-app", "conv-cli", "conv-ide"]);
+    } finally {
+      if (previous === undefined) delete process.env.GEMINI_CONFIG_DIR;
+      else process.env.GEMINI_CONFIG_DIR = previous;
+    }
+  });
 });
 
 describe("Antigravity e2e: parse -> index -> query", () => {
@@ -255,6 +290,24 @@ describe("Antigravity e2e: parse -> index -> query", () => {
       expect(chunks.map((c) => c.content).join("\n")).toContain("file does not exist");
     } finally {
       db.close();
+    }
+  });
+
+  it("bulk imports historical transcripts and skips them on repeat runs", async () => {
+    const provider = new SqliteDatabaseProvider({ dbPath: makeTempDbPath() });
+    const transcripts = [{ conversationId: CONVERSATION_ID, transcriptPath: FIXTURE_PATH }];
+    try {
+      const first = await bulkImportAntigravity(provider, transcripts);
+      expect(first.imported).toBe(1);
+      expect(first.results[0].messages).toBeGreaterThan(0);
+      expect((await provider.getSessionMeta(CONVERSATION_ID))?.source).toBe("antigravity");
+
+      const second = await bulkImportAntigravity(provider, transcripts);
+      expect(second.imported).toBe(0);
+      expect(second.skipped).toBe(1);
+      expect(second.results[0].reason).toBe("Already indexed");
+    } finally {
+      await provider.close();
     }
   });
 });

@@ -139,6 +139,23 @@ leave, since hosts discard their stderr.
 
 Once installed, memory indexing is **fully automatic**. No further action needed — sessions are indexed as you use OpenCode, Claude Code, Cursor, VS Code, Codex, Gemini CLI, or Antigravity.
 
+### Importing existing Antigravity sessions
+
+To index Antigravity transcripts already on disk—including conversations you
+have not resumed since installing—run:
+
+```bash
+npx code-session-memory bulk-import --dry-run
+npx code-session-memory bulk-import
+```
+
+The dry run lists discovered transcripts and message counts without changing
+the database or generating embeddings. Import asks for confirmation because
+embedding messages may incur OpenAI API usage; use `--yes` to skip the prompt.
+The command scans the Antigravity app, IDE and CLI transcript directories under
+`~/.gemini` (or `GEMINI_CONFIG_DIR`), imports new conversations into the same
+database used by OpenCode, and skips sessions already indexed.
+
 ### Verify installation
 
 ```bash

@@ -18,6 +18,9 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { resolveDbPath, openDatabase } from "./database";
 import { cmdSessions } from "./cli-sessions";
 import { cmdQuery } from "./cli-query";
+import { bulkImportAntigravity } from "./bulk-import";
+import { antigravityTranscriptToMessages } from "./antigravity-transcript-to-messages";
+import { discoverAllAntigravityTranscripts } from "./transcript-discovery";
 import {
   resolveNodeExecutable,
   isResolvedNodePath,
@@ -2683,6 +2686,8 @@ ${bold("Usage:")}
   npx code-session-memory config set-env KEY=VALUE         Record a variable for hooks in GUI-launched apps
   npx code-session-memory config env                      Show the recorded hook environment
   npx code-session-memory migrate                         Migrate SQLite data to PostgreSQL
+  npx code-session-memory bulk-import [--source antigravity] [--dry-run] [--yes]
+                                                            Import existing Antigravity transcripts
   npx code-session-memory backfill-analytics              Fill per-model analytics for already-indexed sessions
   npx code-session-memory help                            Show this help
 
@@ -2699,6 +2704,108 @@ ${bold("Environment variables:")} ${dim("(GUI-launched apps get these from the e
   GEMINI_CONFIG_DIR         Override the Gemini CLI config directory (~/.gemini)
   ANTIGRAVITY_CONFIG_DIR    Override the Antigravity customization root (~/.gemini/config)
 `);
+}
+
+// ---------------------------------------------------------------------------
+// bulk-import command
+// ---------------------------------------------------------------------------
+
+async function cmdBulkImport(args: string[]): Promise<void> {
+  let dryRun = false;
+  let skipConfirm = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--source") {
+      const source = args[++i];
+      if (source !== "antigravity") {
+        console.error(`Unsupported source "${source ?? ""}" — bulk-import currently supports antigravity`);
+        process.exit(1);
+      }
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--yes") {
+      skipConfirm = true;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(`
+${bold("bulk-import")} — Import existing Antigravity sessions into the shared memory database
+
+${bold("Usage:")}
+  code-session-memory bulk-import                         Preview and confirm import
+  code-session-memory bulk-import --dry-run               List transcript/message counts without writing
+  code-session-memory bulk-import --yes                   Import without an interactive prompt
+  code-session-memory bulk-import --source antigravity    Explicitly select Antigravity (the default)
+
+Importing creates embeddings and may incur OpenAI API usage. Sessions already
+indexed are skipped; sessions with no readable messages are reported as skipped.
+`);
+      return;
+    } else {
+      console.error(`Unknown bulk-import option: ${arg}`);
+      process.exit(1);
+    }
+  }
+
+  const transcripts = discoverAllAntigravityTranscripts();
+  if (transcripts.length === 0) {
+    console.log("No Antigravity transcripts found.");
+    return;
+  }
+
+  if (dryRun) {
+    console.log(`\nFound ${transcripts.length} Antigravity transcript(s):\n`);
+    let messageTotal = 0;
+    for (const transcript of transcripts) {
+      const messages = antigravityTranscriptToMessages(transcript.transcriptPath, {
+        conversationId: transcript.conversationId,
+      });
+      messageTotal += messages.length;
+      console.log(`  ${transcript.conversationId}  ${messages.length} message(s)`);
+    }
+    console.log(`\nDry run: ${messageTotal} message(s) would be considered. Nothing was written.`);
+    return;
+  }
+
+  if (!skipConfirm) {
+    clack.intro(bold("Bulk import Antigravity sessions"));
+    clack.log.warn(
+      `Found ${transcripts.length} transcript(s). Importing may generate embeddings and incur OpenAI API usage.`,
+    );
+    const confirmed = await clack.confirm({
+      message: "Import these transcripts into the shared database?",
+      initialValue: false,
+    });
+    if (clack.isCancel(confirmed) || !confirmed) {
+      clack.cancel("Import cancelled — database was not modified.");
+      return;
+    }
+  }
+
+  const { resolveBackendConfig } = require("./config") as typeof import("./config");
+  const { createProvider } = require("./providers") as typeof import("./providers");
+  const provider = await createProvider(resolveBackendConfig());
+  try {
+    console.log(`\nImporting ${transcripts.length} Antigravity transcript(s)...\n`);
+    const report = await bulkImportAntigravity(provider, transcripts, {
+      onProgress: (done, total, result) => {
+        const status = result.status === "imported"
+          ? green("imported")
+          : result.status === "skipped"
+            ? dim("skipped ")
+            : red("failed  ");
+        const detail = result.status === "imported"
+          ? `${result.messages} message(s)`
+          : result.reason ?? "";
+        console.log(`  [${done}/${total}] ${status} ${result.conversationId} ${dim(detail)}`);
+      },
+    });
+    console.log(
+      `\nDone. ${report.imported} imported, ${report.skipped} skipped, ${report.failed} failed (${report.total} total).`,
+    );
+    if (report.failed > 0) process.exitCode = 1;
+  } finally {
+    await provider.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2831,6 +2938,12 @@ switch (cmd) {
     break;
   case "backfill-analytics":
     cmdBackfillAnalytics(process.argv.slice(3)).catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+    break;
+  case "bulk-import":
+    cmdBulkImport(process.argv.slice(3)).catch((err) => {
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
     });
