@@ -139,6 +139,25 @@ leave, since hosts discard their stderr.
 
 Once installed, memory indexing is **fully automatic**. No further action needed — sessions are indexed as you use OpenCode, Claude Code, Cursor, VS Code, Codex, Gemini CLI, or Antigravity.
 
+### Importing existing sessions
+
+To index sessions already on disk—including conversations you have not resumed
+since installing—run:
+
+```bash
+npx code-session-memory bulk-import --dry-run
+npx code-session-memory bulk-import
+```
+
+The dry run lists discovered transcripts and message counts without changing
+the database or generating embeddings. Import asks for confirmation because
+embedding messages may incur OpenAI API usage; use `--yes` to skip the prompt.
+By default, the command scans all supported local tools: OpenCode, Claude Code,
+Cursor, VS Code, Codex, Gemini CLI and Antigravity. Restrict it with repeatable
+`--source <tool>` options (for example, `--source codex --source antigravity`).
+New sessions are imported into the shared database, while sessions already
+indexed are skipped.
+
 ### Verify installation
 
 ```bash

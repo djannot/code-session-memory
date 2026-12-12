@@ -19,6 +19,13 @@ import { resolveDbPath, openDatabase } from "./database";
 import { cmdSessions } from "./cli-sessions";
 import { cmdQuery } from "./cli-query";
 import {
+  BULK_IMPORT_SOURCES,
+  bulkImportSessions,
+  discoverBulkImportCandidates,
+  inspectBulkImportCandidate,
+} from "./bulk-import";
+import type { SessionSource } from "./types";
+import {
   resolveNodeExecutable,
   isResolvedNodePath,
   buildNodeCommand,
@@ -2683,6 +2690,8 @@ ${bold("Usage:")}
   npx code-session-memory config set-env KEY=VALUE         Record a variable for hooks in GUI-launched apps
   npx code-session-memory config env                      Show the recorded hook environment
   npx code-session-memory migrate                         Migrate SQLite data to PostgreSQL
+  npx code-session-memory bulk-import [--source <tool>] [--dry-run] [--yes]
+                                                            Import existing sessions from supported tools
   npx code-session-memory backfill-analytics              Fill per-model analytics for already-indexed sessions
   npx code-session-memory help                            Show this help
 
@@ -2699,6 +2708,127 @@ ${bold("Environment variables:")} ${dim("(GUI-launched apps get these from the e
   GEMINI_CONFIG_DIR         Override the Gemini CLI config directory (~/.gemini)
   ANTIGRAVITY_CONFIG_DIR    Override the Antigravity customization root (~/.gemini/config)
 `);
+}
+
+// ---------------------------------------------------------------------------
+// bulk-import command
+// ---------------------------------------------------------------------------
+
+async function cmdBulkImport(args: string[]): Promise<void> {
+  const selectedSources: SessionSource[] = [];
+  let dryRun = false;
+  let skipConfirm = false;
+  let sourceSpecified = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--source") {
+      const source = args[++i];
+      sourceSpecified = true;
+      if (source === "all") {
+        selectedSources.push(...BULK_IMPORT_SOURCES);
+      } else {
+        const supportedSource = BULK_IMPORT_SOURCES.find((supported) => supported === source);
+        if (supportedSource) {
+          selectedSources.push(supportedSource);
+        } else {
+          console.error(`Unsupported source "${source ?? ""}" — choose ${BULK_IMPORT_SOURCES.join(", ")}, or all`);
+          process.exit(1);
+        }
+      }
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--yes") {
+      skipConfirm = true;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(`
+${bold("bulk-import")} — Import existing sessions into the shared memory database
+
+${bold("Usage:")}
+  code-session-memory bulk-import                         Preview and confirm import from all tools
+  code-session-memory bulk-import --dry-run               List discovered sessions/message counts only
+  code-session-memory bulk-import --yes                   Import without an interactive prompt
+  code-session-memory bulk-import --source claude-code    Import from one tool (repeatable)
+  code-session-memory bulk-import --source all            Explicitly select all tools
+
+Supported tools: ${BULK_IMPORT_SOURCES.join(", ")}.
+Importing creates embeddings and may incur OpenAI API usage. Sessions already
+indexed are skipped; sessions with no readable messages are reported as skipped.
+`);
+      return;
+    } else {
+      console.error(`Unknown bulk-import option: ${arg}`);
+      process.exit(1);
+    }
+  }
+
+  const sources = [...new Set(sourceSpecified ? selectedSources : BULK_IMPORT_SOURCES)];
+  const candidates = discoverBulkImportCandidates(sources);
+  if (candidates.length === 0) {
+    console.log(`No saved sessions found for: ${sources.join(", ")}.`);
+    return;
+  }
+
+  if (dryRun) {
+    console.log(`\nFound ${candidates.length} session(s):\n`);
+    let messageTotal = 0;
+    let failed = 0;
+    for (const candidate of candidates) {
+      try {
+        const info = inspectBulkImportCandidate(candidate);
+        messageTotal += info.messages;
+        console.log(`  ${candidate.source.padEnd(12)} ${candidate.sessionId}  ${info.messages} message(s)`);
+      } catch (error) {
+        failed++;
+        const reason = error instanceof Error ? error.message : String(error);
+        console.log(`  ${candidate.source.padEnd(12)} ${candidate.sessionId}  failed: ${reason}`);
+      }
+    }
+    console.log(`\nDry run: ${messageTotal} message(s) found; ${failed} session(s) failed to read. Nothing was written.`);
+    if (failed > 0) process.exitCode = 1;
+    return;
+  }
+
+  if (!skipConfirm) {
+    clack.intro(bold("Bulk import sessions"));
+    clack.log.warn(
+      `Found ${candidates.length} session(s) across ${sources.join(", ")}. Importing may generate embeddings and incur OpenAI API usage.`,
+    );
+    const confirmed = await clack.confirm({
+      message: "Import these transcripts into the shared database?",
+      initialValue: false,
+    });
+    if (clack.isCancel(confirmed) || !confirmed) {
+      clack.cancel("Import cancelled — database was not modified.");
+      return;
+    }
+  }
+
+  const { resolveBackendConfig } = require("./config") as typeof import("./config");
+  const { createProvider } = require("./providers") as typeof import("./providers");
+  const provider = await createProvider(resolveBackendConfig());
+  try {
+    console.log(`\nImporting ${candidates.length} session(s)...\n`);
+    const report = await bulkImportSessions(provider, candidates, {
+      onProgress: (done, total, result) => {
+        const status = result.status === "imported"
+          ? green("imported")
+          : result.status === "skipped"
+            ? dim("skipped ")
+            : red("failed  ");
+        const detail = result.status === "imported"
+          ? `${result.messages} message(s)`
+          : result.reason ?? "";
+        console.log(`  [${done}/${total}] ${status} ${result.source} ${result.sessionId} ${dim(detail)}`);
+      },
+    });
+    console.log(
+      `\nDone. ${report.imported} imported, ${report.skipped} skipped, ${report.failed} failed (${report.total} total).`,
+    );
+    if (report.failed > 0) process.exitCode = 1;
+  } finally {
+    await provider.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2831,6 +2961,12 @@ switch (cmd) {
     break;
   case "backfill-analytics":
     cmdBackfillAnalytics(process.argv.slice(3)).catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+    break;
+  case "bulk-import":
+    cmdBulkImport(process.argv.slice(3)).catch((err) => {
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
     });
