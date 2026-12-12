@@ -27,7 +27,7 @@ import {
 import { indexNewMessagesWithOptions as indexNewMessages } from "../src/indexer";
 import { openDatabase, getSessionMeta, getSessionChunksOrdered } from "../src/database";
 import { SqliteDatabaseProvider } from "../src/providers/sqlite-provider";
-import { bulkImportAntigravity } from "../src/bulk-import";
+import { bulkImportSessions } from "../src/bulk-import";
 import type { SessionInfo, FullMessage } from "../src/types";
 
 const FIXTURE_PATH = path.join(__dirname, "fixtures", "antigravity-transcript.jsonl");
@@ -295,17 +295,38 @@ describe("Antigravity e2e: parse -> index -> query", () => {
 
   it("bulk imports historical transcripts and skips them on repeat runs", async () => {
     const provider = new SqliteDatabaseProvider({ dbPath: makeTempDbPath() });
-    const transcripts = [{ conversationId: CONVERSATION_ID, transcriptPath: FIXTURE_PATH }];
+    const transcripts = [{
+      sessionId: CONVERSATION_ID,
+      source: "antigravity" as const,
+      transcriptPath: FIXTURE_PATH,
+    }];
     try {
-      const first = await bulkImportAntigravity(provider, transcripts);
+      const first = await bulkImportSessions(provider, transcripts);
       expect(first.imported).toBe(1);
       expect(first.results[0].messages).toBeGreaterThan(0);
       expect((await provider.getSessionMeta(CONVERSATION_ID))?.source).toBe("antigravity");
 
-      const second = await bulkImportAntigravity(provider, transcripts);
+      const second = await bulkImportSessions(provider, transcripts);
       expect(second.imported).toBe(0);
       expect(second.skipped).toBe(1);
       expect(second.results[0].reason).toBe("Already indexed");
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it("bulk imports a Claude Code transcript through the same importer", async () => {
+    const provider = new SqliteDatabaseProvider({ dbPath: makeTempDbPath() });
+    const sessionId = "historical-claude-session";
+    try {
+      const report = await bulkImportSessions(provider, [{
+        sessionId,
+        source: "claude-code",
+        transcriptPath: path.join(__dirname, "fixtures", "claude-session.jsonl"),
+      }]);
+
+      expect(report.imported).toBe(1);
+      expect((await provider.getSessionMeta(sessionId))?.source).toBe("claude-code");
     } finally {
       await provider.close();
     }
