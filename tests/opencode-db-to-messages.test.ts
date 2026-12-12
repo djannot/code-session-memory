@@ -3,7 +3,11 @@ import Database from "better-sqlite3";
 import os from "os";
 import path from "path";
 import fs from "fs";
-import { getSessionFromOpenCodeDb, getMessagesFromOpenCodeDb } from "../src/opencode-db-to-messages";
+import {
+  getSessionFromOpenCodeDb,
+  getMessagesFromOpenCodeDb,
+  listSessionsFromOpenCodeDb,
+} from "../src/opencode-db-to-messages";
 
 // ---------------------------------------------------------------------------
 // Helpers: create a minimal in-memory OpenCode DB fixture
@@ -128,6 +132,14 @@ describe("getSessionFromOpenCodeDb", () => {
   it("returns null for an unknown session", () => {
     const session = getSessionFromOpenCodeDb("ses_unknown", dbPath);
     expect(session).toBeNull();
+  });
+
+  it("lists stored sessions with their project metadata", () => {
+    expect(listSessionsFromOpenCodeDb(dbPath)).toEqual([{
+      id: "ses_test_001",
+      title: "Test Session",
+      directory: "/home/user/project",
+    }]);
   });
 
   it("returns null when DB does not exist", () => {
