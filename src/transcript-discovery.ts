@@ -117,6 +117,62 @@ export function discoverAntigravityTranscript(conversationId: string): string | 
   return matches[0].path;
 }
 
+export interface AntigravityTranscript {
+  conversationId: string;
+  transcriptPath: string;
+}
+
+/**
+ * Lists all transcripts saved by the Antigravity app, IDE and CLI.
+ * If an ID exists under more than one surface, use the most recently modified transcript.
+ */
+export function discoverAllAntigravityTranscripts(): AntigravityTranscript[] {
+  const geminiDir = process.env.GEMINI_CONFIG_DIR ?? path.join(os.homedir(), ".gemini");
+  const surfaces = ["antigravity", "antigravity-ide", "antigravity-cli"];
+  const transcripts = new Map<string, { transcriptPath: string; mtime: number }>();
+
+  for (const surface of surfaces) {
+    const surfaceDir = path.join(geminiDir, surface, "brain");
+    let conversations: fs.Dirent[];
+    try {
+      conversations = fs.readdirSync(surfaceDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+
+    for (const conversation of conversations) {
+      if (!conversation.isDirectory()) continue;
+
+      const transcriptPath = path.join(
+        surfaceDir,
+        conversation.name,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(transcriptPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      if (!stat.isFile()) continue;
+
+      const mtime = stat.mtimeMs;
+      const current = transcripts.get(conversation.name);
+      if (!current || mtime > current.mtime) {
+        transcripts.set(conversation.name, { transcriptPath, mtime });
+      }
+    }
+  }
+
+  return [...transcripts.entries()]
+    .map(([conversationId, { transcriptPath }]) => ({ conversationId, transcriptPath }))
+    .sort((a, b) => a.conversationId.localeCompare(b.conversationId));
+}
+
 export function resolveTranscriptPath(meta: SessionMeta): string | null {
   if (meta.transcript_path && fs.existsSync(meta.transcript_path)) {
     return meta.transcript_path;

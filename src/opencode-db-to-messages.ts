@@ -30,7 +30,7 @@ import type { FullMessage, MessageInfo, MessagePart } from "./types";
 // Default DB path
 // ---------------------------------------------------------------------------
 
-function resolveOpenCodeDbPath(): string {
+export function resolveOpenCodeDbPath(): string {
   return path.join(os.homedir(), ".local", "share", "opencode", "opencode.db");
 }
 
@@ -62,6 +62,28 @@ export interface OpenCodeSession {
   id: string;
   title: string;
   directory: string;
+}
+
+/**
+ * Lists sessions stored in OpenCode's local database.
+ * Returns null if the database cannot be read.
+ */
+export function listSessionsFromOpenCodeDb(
+  dbPath = resolveOpenCodeDbPath(),
+): OpenCodeSession[] | null {
+  let db: Database.Database | undefined;
+  try {
+    const BetterSqlite3 = loadBetterSqlite3();
+    db = new BetterSqlite3(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db
+      .prepare("SELECT id, title, directory FROM session ORDER BY time_updated DESC")
+      .all() as SessionRow[];
+    return rows.map((row) => ({ id: row.id, title: row.title, directory: row.directory }));
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
 }
 
 /**
