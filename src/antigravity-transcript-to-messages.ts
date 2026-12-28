@@ -38,7 +38,7 @@
  *   - `SYSTEM_MESSAGE` is platform noise and is skipped.
  */
 
-import fs from "fs";
+import { forEachJsonlLine } from "./jsonl";
 import type { FullMessage, MessagePart, MessageTokens } from "./types";
 
 interface AntigravityToolCall {
@@ -128,25 +128,20 @@ function stepTokens(step: AntigravityStep): MessageTokens | undefined {
 }
 
 function readSteps(transcriptPath: string): AntigravityStep[] {
-  let raw: string;
+  const steps: AntigravityStep[] = [];
   try {
-    raw = fs.readFileSync(transcriptPath, "utf8");
+    forEachJsonlLine(transcriptPath, (line) => {
+      try {
+        const parsed = JSON.parse(line) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          steps.push(parsed as AntigravityStep);
+        }
+      } catch {
+        // A partially flushed last line is normal while a turn is still running.
+      }
+    });
   } catch {
     return [];
-  }
-
-  const steps: AntigravityStep[] = [];
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        steps.push(parsed as AntigravityStep);
-      }
-    } catch {
-      // A partially flushed last line is normal while a turn is still running.
-    }
   }
 
   // Steps are written in order, but a stable sort on step_index keeps the

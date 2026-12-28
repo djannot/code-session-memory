@@ -17,7 +17,7 @@
  * - User `content` array with `tool_result` — keep (tool output)
  */
 
-import fs from "fs";
+import { forEachJsonlLine } from "./jsonl";
 import type { FullMessage, MessagePart, MessageTokens } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -272,15 +272,29 @@ function usageToTokens(usage: TranscriptUsage | undefined): MessageTokens | unde
 // ---------------------------------------------------------------------------
 
 /**
+ * Frees what the indexer never reads before the line is kept in memory.
+ * Claude Code stores every image twice as base64 (in the message and in
+ * toolUseResult), which can be most of a transcript's size.
+ */
+function dropUnindexedContent(line: TranscriptUserLine): void {
+  delete line.toolUseResult;
+  const content = line.message?.content;
+  if (!Array.isArray(content)) return;
+  line.message.content = content.filter((b) => b.type === "text" || b.type === "tool_result");
+  for (const block of line.message.content) {
+    if (block.type === "tool_result" && Array.isArray(block.content)) {
+      block.content = block.content.filter((b) => b.type === "text");
+    }
+  }
+}
+
+/**
  * Parses a Claude Code JSONL transcript file into FullMessage[].
  *
  * Deduplicates streaming assistant chunks (same message.id → keep last),
  * and pairs tool_use calls with their tool_result responses.
  */
 export function parseTranscript(transcriptPath: string): FullMessage[] {
-  const raw = fs.readFileSync(transcriptPath, "utf8");
-  const lines = raw.split("\n").filter((l) => l.trim());
-
   // First pass: collect all lines, deduplicate assistant messages by message.id.
   // Claude Code emits multiple entries per assistant message (streaming chunks,
   // thinking-only vs final). We want:
@@ -293,15 +307,15 @@ export function parseTranscript(transcriptPath: string): FullMessage[] {
   const orderedEntries: Array<{ uuid: string; line: TranscriptLine }> = [];
   const seenUuids = new Set<string>();
 
-  for (const raw of lines) {
+  forEachJsonlLine(transcriptPath, (raw) => {
     let line: TranscriptLine;
     try {
       line = JSON.parse(raw);
     } catch {
-      continue;
+      return;
     }
 
-    if (line.type === "file-history-snapshot") continue;
+    if (line.type === "file-history-snapshot") return;
 
     if (line.type === "assistant") {
       const al = line as TranscriptAssistantLine;
@@ -317,17 +331,18 @@ export function parseTranscript(transcriptPath: string): FullMessage[] {
           orderedEntries.push({ uuid: al.uuid, line });
         }
       }
-      continue;
+      return;
     }
 
     if (line.type === "user" || line.type === "system") {
       const ul = line as TranscriptUserLine;
       if (!seenUuids.has(ul.uuid)) {
         seenUuids.add(ul.uuid);
+        dropUnindexedContent(ul);
         orderedEntries.push({ uuid: ul.uuid, line });
       }
     }
-  }
+  });
 
   // Second pass: resolve assistant lines to their final (deduplicated) version
   // and pair tool_use with tool_result

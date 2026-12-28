@@ -12,7 +12,7 @@
  * bubble IDs. These are stable: line order never changes (only appended).
  */
 
-import fs from "fs";
+import { forEachJsonlLine } from "./jsonl";
 import type { FullMessage } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -45,14 +45,13 @@ export function cursorTranscriptToMessages(
   transcriptPath: string,
   composerId: string,
 ): FullMessage[] {
-  let raw: string;
+  const lines: string[] = [];
   try {
-    raw = fs.readFileSync(transcriptPath, "utf8");
+    forEachJsonlLine(transcriptPath, (line) => { lines.push(line); });
   } catch {
     return [];
   }
 
-  const lines = raw.split("\n").filter((l) => l.trim());
   const messages: FullMessage[] = [];
 
   for (let i = 0; i < lines.length; i++) {
