@@ -478,6 +478,8 @@ The backend configuration is stored at `~/.config/code-session-memory/config.jso
 
 Configuration priority: environment variables (`CSM_BACKEND` + `CSM_POSTGRES_URL`) > config file > default SQLite.
 
+Schema setup runs once per schema version (tracked in `csm_schema_versions`), so normal starts take no table locks. If a start does need to change the schema while another transaction holds a lock, it stops after 10 seconds and names the open transaction instead of hanging. Write transactions are aborted by the server after 60 seconds without news from the client, for example after a laptop changes network.
+
 ## Project structure
 
 ```
@@ -491,7 +493,8 @@ code-session-memory/
 │   │   ├── index.ts              # createProvider() factory
 │   │   ├── sqlite-provider.ts    # SQLite implementation (wraps database.ts)
 │   │   ├── pg-provider.ts        # PostgreSQL + pgvector implementation
-│   │   └── pg-schema.ts          # PostgreSQL DDL (tables, indexes)
+│   │   ├── pg-schema.ts          # PostgreSQL DDL (tables, indexes)
+│   │   └── pg-session.ts         # Pool, transactions and one-time schema setup
 │   ├── migrate/
 │   │   └── sqlite-to-pg.ts       # Migration tool (SQLite → PostgreSQL)
 │   ├── chunker.ts                # Heading-aware markdown chunker

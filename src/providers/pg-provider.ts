@@ -1,4 +1,5 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
+import { createPool, ensureSchema, withTransaction } from "./pg-session";
 import type { DatabaseProvider, QueryFilters } from "./types";
 import type {
   DocumentChunk, SessionMeta, QueryResult,
@@ -94,21 +95,12 @@ export class PgDatabaseProvider implements DatabaseProvider {
   }
 
   async initialize(): Promise<void> {
-    // Lazy-load pg to avoid requiring it when using SQLite
-    const pg = await import("pg");
-    this.pool = new pg.Pool({
-      connectionString: this.config.connectionString,
-      ssl: this.config.ssl ? { rejectUnauthorized: false } : undefined,
-      max: this.config.poolSize ?? 5,
-    });
-
-    // Create schema + run migrations
-    const client = await this.pool.connect();
+    this.pool = await createPool(this.config, this.config.poolSize ?? 5);
     try {
-      await client.query(getSchemaSQL(this.dim));
-      await client.query(getMigrationsSQL());
-    } finally {
-      client.release();
+      await ensureSchema(this.pool, getSchemaSQL(this.dim) + getMigrationsSQL());
+    } catch (e) {
+      await this.pool.end();
+      throw e;
     }
   }
 
@@ -157,9 +149,7 @@ export class PgDatabaseProvider implements DatabaseProvider {
     }
     if (chunks.length === 0) return;
 
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await withTransaction(this.pool, async (client) => {
       for (let i = 0; i < chunks.length; i++) {
         const { metadata: m } = chunks[i];
         await client.query(`
@@ -175,22 +165,14 @@ export class PgDatabaseProvider implements DatabaseProvider {
           m.chunk_index, m.total_chunks, m.message_order ?? 0, m.created_at ?? Date.now(),
         ]);
       }
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   // -- Analytics insertion ----------------------------------------------------
 
   async insertMessages(rows: MessageRow[]): Promise<void> {
     if (rows.length === 0) return;
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await withTransaction(this.pool, async (client) => {
       for (const r of rows) {
         // Upsert: analytics columns are refreshed on every index run so rows
         // written before the per-model columns existed get backfilled.
@@ -224,20 +206,12 @@ export class PgDatabaseProvider implements DatabaseProvider {
           r.cache_write_tokens, r.reasoning_tokens, r.cost,
         ]);
       }
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async insertToolCalls(rows: ToolCallRow[]): Promise<void> {
     if (rows.length === 0) return;
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await withTransaction(this.pool, async (client) => {
       for (const r of rows) {
         await client.query(`
           INSERT INTO tool_calls (message_id, session_id, tool_name, tool_call_id,
@@ -249,13 +223,7 @@ export class PgDatabaseProvider implements DatabaseProvider {
           r.created_at, r.indexed_at,
         ]);
       }
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async deleteToolCallsBySession(sessionId: string): Promise<void> {
@@ -505,31 +473,21 @@ export class PgDatabaseProvider implements DatabaseProvider {
   }
 
   async deleteSession(sessionId: string): Promise<number> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return withTransaction(this.pool, async (client) => {
       const { rowCount } = await client.query("DELETE FROM chunks WHERE session_id = $1", [sessionId]);
       await client.query("DELETE FROM tool_calls WHERE session_id = $1", [sessionId]);
       await client.query("DELETE FROM messages WHERE session_id = $1", [sessionId]);
       await client.query("DELETE FROM sessions_meta WHERE session_id = $1", [sessionId]);
-      await client.query("COMMIT");
       return rowCount ?? 0;
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async deleteSessionsOlderThan(olderThanMs: number): Promise<{ sessions: number; chunks: number }> {
     const candidates = await this.listSessions({ toDate: olderThanMs });
     if (candidates.length === 0) return { sessions: 0, chunks: 0 };
 
-    const client = await this.pool.connect();
     let totalChunks = 0;
-    try {
-      await client.query("BEGIN");
+    await withTransaction(this.pool, async (client) => {
       for (const s of candidates) {
         const { rowCount } = await client.query("DELETE FROM chunks WHERE session_id = $1", [s.session_id]);
         totalChunks += rowCount ?? 0;
@@ -537,13 +495,7 @@ export class PgDatabaseProvider implements DatabaseProvider {
         await client.query("DELETE FROM messages WHERE session_id = $1", [s.session_id]);
         await client.query("DELETE FROM sessions_meta WHERE session_id = $1", [s.session_id]);
       }
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
 
     return { sessions: candidates.length, chunks: totalChunks };
   }

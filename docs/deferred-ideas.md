@@ -56,3 +56,16 @@ uninstall. Deferred from that work:
   all three surfaces read, but only the 2.x app was exercised end to end; the IDE
   (`antigravity-ide`) and CLI (`antigravity-cli`) are covered by path handling
   and unit tests only.
+
+## PostgreSQL lock hang (2026-12-28)
+
+Implemented: schema DDL only when its fingerprint is new, connection and lock
+timeouts, server-side timeout on abandoned write transactions. Deferred:
+
+- **Start the MCP server before connecting to the database.** An unreachable
+  database still fails the whole MCP connection (now after 10 s). Connecting
+  lazily on the first tool call would keep the server up and return the error
+  as a tool result.
+- **pgvector in the test suite.** `tests/pg-session.test.ts` uses plain
+  PostgreSQL and is skipped without `CSM_TEST_PG_URL`; the full DDL and the
+  queries have no automated test against pgvector.
