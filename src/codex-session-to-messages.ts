@@ -17,7 +17,7 @@
  *   - reasoning items and other metadata lines
  */
 
-import fs from "fs";
+import { forEachJsonlLine } from "./jsonl";
 import type { FullMessage, MessagePart, MessageTokens } from "./types";
 
 interface CodexLine {
@@ -90,17 +90,12 @@ function outputToString(output: unknown): string {
 }
 
 export function codexSessionToMessages(filePath: string): FullMessage[] {
-  const raw = fs.readFileSync(filePath, "utf8");
-  const lines = raw.split("\n").filter((line) => line.trim());
-
   const parsed: CodexLine[] = [];
-  for (const line of lines) {
+  forEachJsonlLine(filePath, (line) => {
     try {
       parsed.push(JSON.parse(line) as CodexLine);
-    } catch {
-      continue;
-    }
-  }
+    } catch { /* skip malformed lines */ }
+  });
 
   const toolResults = new Map<string, string>();
   for (const line of parsed) {

@@ -79,7 +79,7 @@ Then **restart OpenCode / Claude Code / Cursor / VS Code / Codex / Gemini CLI / 
 
 > **VS Code note:** Ensure **Chat: Use Hooks** is enabled in VS Code settings (it is by default in VS Code 1.109.3+).
 >
-> **Codex note:** The install command sets `notify = ["/abs/path/to/node", ".../indexer-cli-codex.js"]` and MCP env passthrough `["OPENAI_API_KEY"]` in `~/.codex/config.toml`.
+> **Codex note:** The install command sets `notify = ["/abs/path/to/node", ".../indexer-cli-codex.js"]` and MCP env passthrough `["OPENAI_API_KEY"]` in `~/.codex/config.toml`. If another tool already uses `notify` (Codex Computer Use, for example), its command is kept and both run on each turn; `uninstall` removes only ours.
 >
 > **Gemini CLI note:** The install command sets an `AfterAgent` hook invoking `indexer-cli-gemini.js` in `~/.gemini/settings.json`.
 >
@@ -696,7 +696,7 @@ VS Code (with GitHub Copilot agent mode) supports the same hook lifecycle events
 
 ### Codex session parsing
 
-Codex stores session transcripts as JSONL under `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<thread-id>.jsonl`. Its notify hook passes payload as a JSON string in `process.argv[2]` (not stdin). The parser (`codex-session-to-messages.ts`) indexes only clean `event_msg.user_message` user inputs and assistant `final_answer` messages, skipping system/developer injections and commentary messages.
+Codex stores session transcripts as JSONL under `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<thread-id>.jsonl`. Its notify hook passes payload as a JSON string in the last argument (not stdin). The parser (`codex-session-to-messages.ts`) indexes only clean `event_msg.user_message` user inputs and assistant `final_answer` messages, skipping system/developer injections and commentary messages.
 
 ### Gemini CLI session parsing
 

@@ -2,7 +2,8 @@
 /**
  * Entry point for Codex (OpenAI CLI) session indexing.
  *
- * Called by the Codex notify hook. Receives JSON as process.argv[2]:
+ * Called by the Codex notify hook, which appends JSON as the last argument
+ * (after an optional --previous-notify command, see codex-notify.ts):
  *   { type, "thread-id", "turn-id", cwd, "input-messages", "last-assistant-message" }
  *
  * Locates the session JSONL under ~/.codex/sessions/ ending with -<thread-id>.jsonl,
@@ -13,6 +14,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { indexNewMessages } from "./indexer";
+import { forwardCodexNotify } from "./codex-notify";
 import { codexSessionToMessages, deriveCodexSessionTitle } from "./codex-session-to-messages";
 import { resolveBackendConfig } from "./config";
 import { createProvider } from "./providers";
@@ -68,7 +70,10 @@ async function main() {
   // Repair the environment when a GUI-launched host gave us a bare one.
   bootstrapHook(HOOK_SOURCE);
 
-  const rawArg = process.argv[2];
+  // Other tools' notifications go out first, whatever happens to ours.
+  const rawArg = forwardCodexNotify(process.argv.slice(2), (message) => {
+    logHookError(HOOK_SOURCE, message);
+  });
   if (!rawArg) {
     logHookError(HOOK_SOURCE, "No payload argument provided");
     process.exit(1);

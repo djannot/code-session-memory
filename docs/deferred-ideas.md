@@ -69,3 +69,14 @@ timeouts, server-side timeout on abandoned write transactions. Deferred:
 - **pgvector in the test suite.** `tests/pg-session.test.ts` uses plain
   PostgreSQL and is skipped without `CSM_TEST_PG_URL`; the full DDL and the
   queries have no automated test against pgvector.
+
+## Large transcripts and Codex notify chaining (2026-12-28)
+
+Implemented: JSONL transcripts are read in chunks and Claude Code image data is
+dropped while parsing; the Codex installer keeps other tools' `notify` commands.
+Deferred:
+
+- **Incremental parsing.** Every hook run still parses the whole transcript.
+  Remembering the byte offset of the last indexed message would avoid it.
+- **Gemini CLI transcripts** are a single JSON document, so they are still
+  limited by Node's maximum string length (512 MB).

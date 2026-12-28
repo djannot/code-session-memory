@@ -18,6 +18,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { resolveDbPath, openDatabase } from "./database";
 import { cmdSessions } from "./cli-sessions";
 import { cmdQuery } from "./cli-query";
+import { addCodexNotifyHook, findCodexNotifyHook, removeCodexNotifyHook } from "./codex-notify";
 import {
   resolveNodeExecutable,
   isResolvedNodePath,
@@ -1117,7 +1118,7 @@ function installCodexHook(indexerCliCodexPath: string, nodePath: string): { conf
   const existed = fs.existsSync(configPath);
   const config = parseCodexConfigOrEmpty(configPath);
 
-  config.notify = [nodePath, indexerCliCodexPath];
+  config.notify = addCodexNotifyHook(config.notify, [nodePath, indexerCliCodexPath]);
 
   ensureDir(path.dirname(configPath));
   fs.writeFileSync(configPath, stringifyToml(config) + "\n", "utf8");
@@ -1130,10 +1131,10 @@ function uninstallCodexHook(): "done" | "not_found" {
   try {
     const config = parseToml(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
     const notify = config.notify;
-    if (!Array.isArray(notify)) return "not_found";
-    const hasOurHook = notify.some((v) => typeof v === "string" && v.includes("indexer-cli-codex"));
-    if (!hasOurHook) return "not_found";
-    delete config.notify;
+    if (!findCodexNotifyHook(notify)) return "not_found";
+    const remaining = removeCodexNotifyHook(notify);
+    if (remaining) config.notify = remaining;
+    else delete config.notify;
     fs.writeFileSync(configPath, stringifyToml(config) + "\n", "utf8");
     return "done";
   } catch {
@@ -1145,9 +1146,7 @@ function checkCodexHookInstalled(): boolean {
   const configPath = getCodexConfigPath();
   try {
     const config = parseToml(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
-    const notify = config.notify;
-    if (!Array.isArray(notify)) return false;
-    return notify.some((v) => typeof v === "string" && v.includes("indexer-cli-codex"));
+    return findCodexNotifyHook(config.notify) !== null;
   } catch {
     return false;
   }
@@ -1756,8 +1755,7 @@ function collectConfiguredExecutables(): Array<{ label: string; exec: string }> 
 
   try {
     const config = parseToml(fs.readFileSync(getCodexConfigPath(), "utf8")) as Record<string, unknown>;
-    const notify = config.notify;
-    if (Array.isArray(notify) && typeof notify[0] === "string") add("Codex notify hook", notify[0]);
+    add("Codex notify hook", findCodexNotifyHook(config.notify)?.[0]);
     const server = (config.mcp_servers as Record<string, unknown> | undefined)?.["code-session-memory"];
     add("Codex MCP server", (server as Record<string, unknown> | undefined)?.command as string | undefined);
   } catch { /* not installed */ }

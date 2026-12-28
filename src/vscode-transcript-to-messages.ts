@@ -22,7 +22,7 @@
  *   - `assistant.turn_end`      — marks the end of an assistant turn
  */
 
-import fs from "fs";
+import { forEachJsonlLine } from "./jsonl";
 import type { FullMessage, MessagePart } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -76,17 +76,12 @@ interface ToolExecutionCompleteData {
  *     preceding assistant message (if matched) or as a standalone tool message
  */
 export function parseVscodeTranscript(transcriptPath: string): FullMessage[] {
-  const raw = fs.readFileSync(transcriptPath, "utf8");
-  const lines = raw.split("\n").filter((l) => l.trim());
-
   const events: TranscriptEvent[] = [];
-  for (const line of lines) {
+  forEachJsonlLine(transcriptPath, (line) => {
     try {
       events.push(JSON.parse(line) as TranscriptEvent);
-    } catch {
-      continue;
-    }
-  }
+    } catch { /* skip malformed lines */ }
+  });
 
   // Index tool results by toolCallId for pairing with tool calls
   const toolResults = new Map<string, ToolExecutionCompleteData>();
