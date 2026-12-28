@@ -101,23 +101,13 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
   // Lazy-load native modules
   const BetterSqlite3 = require("better-sqlite3");
   const sqliteVec = require("sqlite-vec");
-  const pg = await import("pg");
 
-  const pool = new pg.Pool({
-    connectionString: pgConfig.connectionString,
-    ssl: pgConfig.ssl ? { rejectUnauthorized: false } : undefined,
-    max: 2,
-  });
+  const { createPool, ensureSchema, withTransaction } = await import("../providers/pg-session");
+  const pool = await createPool(pgConfig, 2);
 
   // Ensure PG schema exists
   const { getSchemaSQL, getMigrationsSQL } = await import("../providers/pg-schema");
-  const initClient = await pool.connect();
-  try {
-    await initClient.query(getSchemaSQL(pgConfig.embeddingDimension));
-    await initClient.query(getMigrationsSQL());
-  } finally {
-    initClient.release();
-  }
+  await ensureSchema(pool, getSchemaSQL(pgConfig.embeddingDimension) + getMigrationsSQL());
 
   for (const sqlitePath of options.sqlitePaths) {
     if (!fs.existsSync(sqlitePath)) {
@@ -134,9 +124,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
       options.onProgress?.({ phase: "sessions", sqlitePath, processed: 0, total: sessions.length });
 
       if (!dryRun) {
-        const client = await pool.connect();
-        try {
-          await client.query("BEGIN");
+        await withTransaction(pool, async (client) => {
           for (const s of sessions) {
             await client.query(`
               INSERT INTO sessions_meta (session_id, session_title, project, source,
@@ -156,13 +144,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
               s.transcript_path ?? null, originHost,
             ]);
           }
-          await client.query("COMMIT");
-        } catch (e) {
-          await client.query("ROLLBACK");
-          throw e;
-        } finally {
-          client.release();
-        }
+        });
       }
       report.sessions += sessions.length;
       options.onProgress?.({ phase: "sessions", sqlitePath, processed: sessions.length, total: sessions.length });
@@ -180,9 +162,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
           FROM vec_items
         `).all() as Array<Record<string, unknown>>;
 
-        const client = await pool.connect();
-        try {
-          await client.query("BEGIN");
+        await withTransaction(pool, async (client) => {
           for (let i = 0; i < allRows.length; i += batchSize) {
             const batch = allRows.slice(i, i + batchSize);
             for (const row of batch) {
@@ -206,13 +186,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
             }
             options.onProgress?.({ phase: "chunks", sqlitePath, processed: Math.min(i + batchSize, allRows.length), total: totalChunks });
           }
-          await client.query("COMMIT");
-        } catch (e) {
-          await client.query("ROLLBACK");
-          throw e;
-        } finally {
-          client.release();
-        }
+        });
       }
       report.chunks += totalChunks;
 
@@ -226,9 +200,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
         const allMsgs = sqliteDb.prepare("SELECT * FROM messages").all() as MessageRow[];
         options.onProgress?.({ phase: "messages", sqlitePath, processed: 0, total: totalMessages });
 
-        const client = await pool.connect();
-        try {
-          await client.query("BEGIN");
+        await withTransaction(pool, async (client) => {
           for (let i = 0; i < allMsgs.length; i += batchSize) {
             const batch = allMsgs.slice(i, i + batchSize);
             for (const r of batch) {
@@ -250,13 +222,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
             }
             options.onProgress?.({ phase: "messages", sqlitePath, processed: Math.min(i + batchSize, allMsgs.length), total: totalMessages });
           }
-          await client.query("COMMIT");
-        } catch (e) {
-          await client.query("ROLLBACK");
-          throw e;
-        } finally {
-          client.release();
-        }
+        });
       }
       report.messages += totalMessages;
 
@@ -272,9 +238,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
           "SELECT DISTINCT session_id FROM tool_calls"
         ).all() as Array<{ session_id: string }>;
 
-        const client = await pool.connect();
-        try {
-          await client.query("BEGIN");
+        await withTransaction(pool, async (client) => {
           // Delete existing tool_calls for these sessions (no unique key, so clear+reinsert)
           for (const { session_id } of sessionIds) {
             await client.query("DELETE FROM tool_calls WHERE session_id = $1", [session_id]);
@@ -301,13 +265,7 @@ export async function migrateSqliteToPg(options: MigrationOptions): Promise<Migr
             }
             options.onProgress?.({ phase: "tool_calls", sqlitePath, processed: Math.min(i + batchSize, allTc.length), total: totalToolCalls });
           }
-          await client.query("COMMIT");
-        } catch (e) {
-          await client.query("ROLLBACK");
-          throw e;
-        } finally {
-          client.release();
-        }
+        });
       }
       report.toolCalls += totalToolCalls;
     } finally {
